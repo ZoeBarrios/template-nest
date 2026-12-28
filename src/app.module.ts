@@ -1,33 +1,37 @@
 import { Module } from '@nestjs/common';
-
-import { ConfigModule } from '@nestjs/config';
-import { ServeStaticModule } from '@nestjs/serve-static';
-import { join } from 'path';
-import { EnvConfiguration } from './config/app.config';
-import { MongooseModule } from '@nestjs/mongoose';
-import { CommonModule } from './common/common.module';
-import { AuthModule } from './auth/auth.module';
-import { UserModule } from './user/user.module';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from './auth/auth.module.js';
+import { type EnvVars, validateEnv } from './config/env.validation.js';
+import { buildDataSourceOptions } from './config/typeorm.config.js';
+import { TasksModule } from './tasks/tasks.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
-      load: [EnvConfiguration]
+      isGlobal: true,
+      cache: true,
+      validate: validateEnv,
     }),
-    ServeStaticModule.forRoot({
-      rootPath: join(__dirname,'...','public')
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<EnvVars, true>) =>
+        buildDataSourceOptions({
+          NODE_ENV: config.get('NODE_ENV', { infer: true }),
+          DB_HOST: config.get('DB_HOST', { infer: true }),
+          DB_PORT: config.get('DB_PORT', { infer: true }),
+          DB_USER: config.get('DB_USER', { infer: true }),
+          DB_PASSWORD: config.get('DB_PASSWORD', { infer: true }),
+          DB_NAME: config.get('DB_NAME', { infer: true }),
+          DB_SSL: config.get('DB_SSL', { infer: true }),
+          DB_ALLOW_PUBLIC_KEY_RETRIEVAL: config.get(
+            'DB_ALLOW_PUBLIC_KEY_RETRIEVAL',
+            { infer: true },
+          ),
+        }),
     }),
-
-    MongooseModule.forRoot(process.env.MONGODB ?? (() => { throw new Error('MONGODB environment variable is not defined'); })(),{
-    dbName: 'gamesDB'
- }),
-
-    CommonModule,
-
     AuthModule,
-
-    UserModule,
+    TasksModule,
   ],
-  
 })
 export class AppModule {}

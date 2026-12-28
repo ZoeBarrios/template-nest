@@ -1,35 +1,35 @@
 import { Module } from '@nestjs/common';
-import { AuthService } from './auth.service';
-import { AuthController } from './auth.controller';
-import { UserModule } from 'src/user/user.module';
+import { ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
-import { JwtStrategy } from './strategies/jwt.strategy';
-
+import type { EnvVars } from '../config/env.validation.js';
+import { UsersModule } from '../users/users.module.js';
+import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
+import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { JwtStrategy } from './jwt.strategy.js';
 
 @Module({
-  controllers: [AuthController],
-  providers: [AuthService,JwtStrategy],
   imports: [
-    UserModule,
-    ConfigModule,
-    PassportModule.register({defaultStrategy: 'jwt'}),
+    UsersModule,
+    PassportModule,
     JwtModule.registerAsync({
-      imports: [ ConfigModule ],
-      inject: [ ConfigService ],
-      useFactory: ( configService: ConfigService ) => {
-       
-        return {
-          secret: configService.get('JWT_SECRET'),
-          signOptions: {
-            expiresIn:'2h'
-          }
-        }
-      }})
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<EnvVars, true>) => ({
+        secret: config.get('JWT_SECRET', { infer: true }),
+        signOptions: {
+          expiresIn: `${config.get('SESSION_TTL_DAYS', { infer: true })}d`,
+        },
+      }),
+    }),
   ],
-  
-  exports: [ AuthService]
-
+  controllers: [AuthController],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    // Todas las rutas piden sesión, salvo las marcadas con @Public().
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+  ],
 })
 export class AuthModule {}

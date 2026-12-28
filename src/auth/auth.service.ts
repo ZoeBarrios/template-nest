@@ -1,81 +1,59 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { LoginUserDto } from './dto/login-user.dto';
-import { CreateUserDto } from 'src/user/dto/create-user.dto';
-import { InjectModel } from '@nestjs/mongoose';
-import { User } from 'src/user/entities/user.entity';
-import { Model } from 'mongoose';
-import * as bcrypt from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
-import { JwtPayload } from './interfaces/jwt-payload.interface';
+import bcrypt from 'bcrypt';
+import type { User } from '../users/user.entity.js';
+import { UsersService } from '../users/users.service.js';
+import type { JwtPayload } from './auth.types.js';
+import type { LoginDto } from './dto/login.dto.js';
+import type { RegisterDto } from './dto/register.dto.js';
+
+const SALT_ROUNDS = 12;
+
+export interface PublicUser {
+  id: string;
+  email: string;
+  username: string;
+}
+
+export interface Session {
+  user: PublicUser;
+  token: string;
+}
 
 @Injectable()
 export class AuthService {
   constructor(
-    @InjectModel(User.name)
-    private readonly userModel: Model<User>,
-    private readonly jwtService: JwtService,
+    private readonly users: UsersService,
+    private readonly jwt: JwtService,
   ) {}
 
-  async register(createUserDto: CreateUserDto) {
-    let { password, ...userData } = createUserDto;
-
-    let {
-      _id: id,
-      email,
-      username,
-    } = await this.userModel.create({
-      password: bcrypt.hashSync(password, 10),
-      ...userData,
-    });
-
-    return {
-      user: {
-        id,
-        email,
-        username,
-      },
-    };
+  async register({ email, username, password }: RegisterDto): Promise<Session> {
+    const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+    return this.startSession(
+      await this.users.create({ email, username, passwordHash }),
+    );
   }
 
-  async login(loginUserDto: LoginUserDto) {
-    const user = await this.userModel.findOne<User>({
-      email: loginUserDto.email,
-    });
-
-    if (!user) {
-      throw new UnauthorizedException('Credentials are not valid');
+  async login({ email, password }: LoginDto): Promise<Session> {
+    const user = await this.users.findByEmailWithPassword(email);
+    // El mismo mensaje en los dos casos, para no revelar qué emails existen.
+    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+      throw new UnauthorizedException('Email o contraseña incorrectos.');
     }
-
-    if (!bcrypt.compareSync(loginUserDto.password, user.password)) {
-      throw new UnauthorizedException('Credentials are not valid');
-    }
-
-    const { password, _id: id, email, username } = user;
-
-    return {
-      user: {
-        id,
-        username,
-        email,
-      },
-      token: await this.getJwtToken({ id: user._id.toString() }),
-    };
+    return this.startSession(user);
   }
 
-  async checkAuthStatus(user: User) {
-    return {
-      user: {
-        email: user.email,
-        username: user.username,
-        id: user._id,
-      },
-      token: await this.getJwtToken({ id: user._id.toString() }),
-    };
+  async refresh(userId: string): Promise<Session> {
+    const user = await this.users.findById(userId);
+    if (!user) throw new UnauthorizedException('La cuenta ya no existe.');
+    return this.startSession(user);
   }
 
-  private getJwtToken(payload: JwtPayload) {
-    const token = this.jwtService.signAsync(payload);
-
-    return token;
+  private async startSession(user: User): Promise<Session> {
+    const payload: JwtPayload = { sub: user.id, email: user.email };
+    return {
+      user: { id: user.id, email: user.email, username: user.username },
+      token: await this.jwt.signAsync(payload),
+    };
   }
 }

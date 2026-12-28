@@ -1,20 +1,30 @@
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
-import { AllExceptionsFilter } from './common/filters/all-exceptions-filter';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { AppModule } from './app.module.js';
+import { setupApp } from './app.setup.js';
+import { SESSION_COOKIE } from './auth/auth.types.js';
+import { type EnvVars, NodeEnv } from './config/env.validation.js';
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+const app = await NestFactory.create(AppModule);
+const config = app.get<ConfigService<EnvVars, true>>(ConfigService);
 
-  app.enableCors();
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-  }),
+setupApp(app);
+app.enableShutdownHooks();
+
+if (config.get('NODE_ENV', { infer: true }) !== NodeEnv.Production) {
+  const document = SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle('Template Nest')
+      .addCookieAuth(SESSION_COOKIE)
+      .addBearerAuth()
+      .build(),
   );
-
-  await app.listen(process.env.PORT ?? 3000);
+  SwaggerModule.setup('docs', app, document);
 }
-bootstrap();
+
+const port = config.get('PORT', { infer: true });
+await app.listen(port);
+Logger.log(`API lista en http://localhost:${port}`, 'Bootstrap');
